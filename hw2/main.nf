@@ -1,5 +1,8 @@
 nextflow.enable.dsl = 2
 
+include { FastQC as FastQCRaw } from './modules/fastqc'
+include { FastQC as FastQCTrimmed } from './modules/fastqc'
+
 params.mode        = params.mode ?: 'local'
 params.input_reads = params.input_reads ?: null
 params.sample_id   = params.sample_id ?: null
@@ -7,7 +10,6 @@ params.reference   = params.reference ?: null
 params.outdir      = params.outdir ?: "results"
 
 process DownloadSRA {
-    conda 'bioconda::sra-tools=3.0.3'
     publishDir "${params.outdir}/raw_reads", mode: 'copy'
     
     input:
@@ -22,24 +24,7 @@ process DownloadSRA {
     """
 }
 
-process FastQCRawData {
-    conda 'bioconda::fastqc=0.12.1'
-    publishDir "${params.outdir}/qc_raw", mode: 'copy'
-    
-    input:
-        tuple val(sample_id), path(r1), path(r2)
-
-    output:
-        path("*_fastqc.{zip,html}")
-
-    script:
-    """
-    fastqc -t ${task.cpus} -q ${r1} ${r2}
-    """
-}
-
 process Fastp {
-    conda 'bioconda::fastp=0.23.4'
     publishDir "${params.outdir}/trimmed_reads", mode: 'copy'
     
     input:
@@ -59,24 +44,7 @@ process Fastp {
     """
 }
 
-process FastQCTrimmed {
-    conda 'bioconda::fastqc=0.12.1'
-    publishDir "${params.outdir}/qc_trimmed", mode: 'copy'
-    
-    input:
-        tuple val(sample_id), path(r1), path(r2)
-
-    output:
-        path("*_fastqc.{zip,html}")
-
-    script:
-    """
-    fastqc -t ${task.cpus} -q ${r1} ${r2}
-    """
-}
-
 process SPAdes {
-    conda 'bioconda::spades=3.15.5'
     publishDir "${params.outdir}/assembly", mode: 'copy'
     
     input:
@@ -93,7 +61,6 @@ process SPAdes {
 }
 
 process BWAmem {
-    conda 'bioconda::bwa=0.7.17 bioconda::samtools=1.19.2'
     publishDir "${params.outdir}/mapped", mode: 'copy'
     
     input:
@@ -113,7 +80,6 @@ process BWAmem {
 }
 
 process CoveragePlot {
-    conda 'bioconda::samtools=1.19.2 conda-forge::python=3.10 conda-forge::matplotlib=3.8.0'
     publishDir "${params.outdir}/coverage", mode: 'copy'
     
     input:
@@ -171,10 +137,13 @@ workflow {
         }
     }
 
-    FastQCRawData(raw_reads_ch)
+    // QC raw
+    FastQCRaw(raw_reads_ch.map { sample_id, r1, r2 -> tuple(sample_id, r1, r2, 'raw') })
     
     trimmed_reads_ch = Fastp(raw_reads_ch)
-    FastQCTrimmed(trimmed_reads_ch)
+
+    // QC trimm
+    FastQCTrimmed(trimmed_reads_ch.map { sample_id, r1, r2 -> tuple(sample_id, r1, r2, 'trimmed') })
     
     if (params.reference) {
         ref_ch = Channel.value(file(params.reference))
